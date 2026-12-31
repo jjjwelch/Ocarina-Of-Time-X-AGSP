@@ -95,6 +95,7 @@ static const OotTex *tex_hashed(uint64_t hash)
     return t.data ? &sResTex[i].t : NULL;
 }
 
+static const Gfx *sAtGfx;              /* the command that is being done */
 static const void *data_hashed(uint64_t hash)
 {
     unsigned i = res_at(hash);
@@ -102,7 +103,7 @@ static const void *data_hashed(uint64_t hash)
 
     for (; sResData[i].hash; i = (i + 1) & (RES_HASH - 1)) if (sResData[i].hash == hash) return sResData[i].p;
     p = oot_data_hashed(hash);
-    if (p == NULL) { arm_log("gfx: no data %08x%08x\n", (unsigned)(hash >> 32), (unsigned)hash); return NULL; }
+    if (p == NULL) arm_log("gfx: no data %08x%08x (for %08x %08x)\n", (unsigned)(hash >> 32), (unsigned)hash, (unsigned)sAtGfx->words.w0, (unsigned)sAtGfx->words.w1);
     if (sResDataN >= RES_HASH * 3 / 4) { memset(sResData, 0, sizeof(sResData)); sResDataN = 0; i = res_at(hash); }
     sResDataN++;
     sResData[i].hash = hash;
@@ -2098,6 +2099,7 @@ static void run_list(const Gfx *g, int depth)
     {
         const uint32_t w0 = g->words.w0, w1 = g->words.w1;
 
+        sAtGfx = g;
         switch (w0 >> 24)
         {
             case G_VTX: if (!sS2dex) { const int n = w0 >> 12 & 255; vertices(seg(w1), n, (int)(w0 >> 1 & 127) - n); } break;

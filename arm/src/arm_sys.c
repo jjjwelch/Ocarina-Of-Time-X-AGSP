@@ -517,7 +517,21 @@ static void arm_perf_tick(void)
             snprintf(s + strlen(s), sizeof(s) - strlen(s), " gpu/bus %sHz", v);
         }
     globfree(&g);
-    arm_log("perf: speeds now:%s\n", s);
+    {
+        long pages = 0, own = 0, left = 0;
+        FILE *f = fopen("/proc/self/statm", "r");
+
+        if (f) { if (fscanf(f, "%ld %ld", &pages, &own) != 2) own = 0; fclose(f); }
+        f = fopen("/proc/meminfo", "r");
+        if (f)
+        {
+            char l[96];
+
+            while (fgets(l, sizeof(l), f)) if (sscanf(l, "MemAvailable: %ld", &left) == 1) break;
+            fclose(f);
+        }
+        arm_log("perf: speeds now:%s; memory: %ld MB used by the game, %ld MB left on the console\n", s, own * 4 / 1024, left / 1024);
+    }
     secs = prevNow ? (double)(now - prevNow) / 1000.0 : 0;
     line[0] = 0;
     d = opendir("/proc/self/task");
