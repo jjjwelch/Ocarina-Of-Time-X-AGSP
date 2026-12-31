@@ -83,7 +83,10 @@ class Fast3dWindow : public Ship::Window {
     void SetRendererUCode(UcodeHandlers ucode);
     void EnableSRGBMode();
     bool DrawAndRunGraphicsCommands(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtxReplacements);
-#ifdef LUS_XBOX
+#ifdef LUS_ARM
+    /** @brief One picture: the display list with these matrices in place of its own (null: its own). */
+    void Picture(Gfx* commands, const MtxBlends* blends);
+#elif defined(LUS_XBOX)
     /** @brief The display list run once a tick, into a recording; then each of the tick's frames is a replay. */
     void RecordGraphicsCommands(Gfx* commands);
     void ReplayGraphicsCommands(const MtxBlends* blends, bool last);
@@ -110,8 +113,10 @@ class Fast3dWindow : public Ship::Window {
     static void OnFullscreenChanged(bool isNowFullscreen);
 
   private:
+#ifndef LUS_ARM
     GfxRenderingAPI* mRenderingApi;
     GfxWindowBackend* mWindowManagerApi;
+#endif
     std::shared_ptr<Interpreter> mInterpreter = nullptr;
     std::shared_ptr<GfxDebugger> mGfxDebugger;
 };

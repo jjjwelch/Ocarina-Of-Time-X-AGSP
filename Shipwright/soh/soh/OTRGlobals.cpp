@@ -149,6 +149,10 @@ extern "C" double LusXbox_Seconds(void);          // libultraship's gfx_xbox.cpp
 extern "C" double LusXbox_WaitSeconds(void);      // and the time spent waiting for blanks
 extern "C" double gLusxCyclesPerMs;               // xbox/src/xbox_main.cpp: the CPU's real clock
 #define XBOX_STEP(s) LusXbox_Step(s)
+#ifdef LUS_ARM
+extern "C" int arm_pace(int fields); // arm/src/arm_sys.c
+extern "C" void arm_picture_done(void);
+#endif
 
 // The frame rate, chosen each game tick (Graph_ProcessGfxCommands), as Lus-X's for Majora's Mask, whose logic runs
 // at 20 as OoT's does: 60 when three interpolated frames fit in a tick (50 ms), else 40, 30, or the game's own 20.
@@ -215,7 +219,11 @@ static void LusXbox_GovernFps(double tickStart, double rendered, double renderWa
     const uint32_t cap = std::max<uint32_t>(CVarGetInteger("gLusx.FrameCap", 60), floorFps);
     sXboxFps = std::min(sXboxFps, cap);
     // the game's logic at 20: two frames a tick (40) on the way down, a third fewer replays at the game's own speed
+#ifdef LUS_ARM
+    const bool forty = false; // (one and a half of the display's fields)
+#else
     const bool forty = updateRate == 3;
+#endif
     uint32_t lower = std::max<uint32_t>(sXboxFps == 60 ? (forty ? 40 : 30) : sXboxFps == 40 ? 30 : 20, floorFps);
     uint32_t higher = std::min<uint32_t>(sXboxFps == 20 ? 30 : (sXboxFps == 30 && forty) ? 40 : 60, cap);
 
@@ -2150,7 +2158,7 @@ extern "C" void Graph_StartFrame() {
 #endif
 }
 
-#ifdef LUS_XBOX
+#if defined(LUS_XBOX) && !defined(LUS_ARM)
 // The port's menu (xbox/src/lusx_menu.cpp), inside the tick: the game stays where it is, in this call, and the screen is
 // the tick's frame again under the menu. The tick is still open (RunCommands held back its last replay), so what the
 // recording draws with stays; the replay at the end closes it, and leaves the renderer as any tick would.
@@ -2182,7 +2190,24 @@ void RunCommands(Gfx* Commands, int time, int step, int denom, int count) {
     auto intp = wnd->GetInterpreterWeak().lock().get();
     intp->mInterpolationIndex = 0;
 
-#ifdef LUS_XBOX
+#ifdef LUS_ARM
+    // the console: each picture is made from the list with the matrices blended (arm/src/gfx_arm.c), and shown on its own field
+    static MtxBlends sBlended;
+    sBlended.Clear();
+    sXboxRecordSeconds = 0.0;
+    const int fields = std::max(1, (int)(60 / wnd->GetTargetFps()));
+    for (int i = 0; i < count; i++) {
+        time += step;
+        if (time != denom) {
+            FrameInterpolation_InterpolateInto((float)time / denom, sBlended);
+        }
+        intp->mInterpolationT = (float)time / denom;
+        wnd->Picture(Commands, time == denom ? nullptr : &sBlended);
+        intp->mInterpolationIndex++;
+        arm_picture_done();
+        arm_pace(fields);
+    }
+#elif defined(LUS_XBOX)
     // the display list once a tick (recorded by the backend), each frame a replay of it with the matrices
     // blended: where SoH runs the whole list again for every frame
     double recordStart = LusXbox_Seconds();

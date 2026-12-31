@@ -375,7 +375,9 @@ void Play_Init(GameState* thisx) {
         // and the cache keys them by the resources' data; then the last scene's resources go. SoH keeps all it ever
         // loads, and every area visited held its MBs of the 64 for good.
         gfx_texture_cache_clear();
+#ifndef LUS_ARM // (the console has the memory for all of them)
         ResourceMgr_XboxUnloadScene();
+#endif
     }
 #endif
 

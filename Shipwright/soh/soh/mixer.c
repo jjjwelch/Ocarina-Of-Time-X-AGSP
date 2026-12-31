@@ -72,7 +72,9 @@ static int16_t resample_table[64][4] = {
 };
 
 static void aMixImplSSE2(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t out_addr);
+#ifndef LUS_ARM
 static void aMixImplNEON(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t out_addr);
+#endif
 
 static inline int16_t clamp16(int32_t v) {
     if (v < -0x8000) {
@@ -91,6 +93,10 @@ static inline int32_t clamp32(int64_t v) {
     }
     return (int32_t)v;
 }
+
+#ifdef LUS_ARM
+#include "mixer_neon.h" // the console: the busiest ones, on NEON
+#endif
 
 void aClearBufferImpl(uint16_t addr, int nbytes) {
     nbytes = ROUND_UP_16(nbytes);
@@ -173,6 +179,7 @@ void aSetBufferImpl(uint8_t flags, uint16_t in, uint16_t out, uint16_t nbytes) {
     rspa.nbytes = nbytes;
 }
 
+#ifndef LUS_ARM // arm/src/mixer_neon.h
 void aInterleaveImpl(uint16_t dest, uint16_t left, uint16_t right, uint16_t c) {
     int count = ROUND_UP_8(c) / sizeof(int16_t) / 4;
     int16_t* l = BUF_S16(left);
@@ -198,6 +205,7 @@ void aInterleaveImpl(uint16_t dest, uint16_t left, uint16_t right, uint16_t c) {
         --count;
     }
 }
+#endif
 
 void aDMEMMoveImpl(uint16_t in_addr, uint16_t out_addr, int nbytes) {
     nbytes = ROUND_UP_16(nbytes);
@@ -208,6 +216,7 @@ void aSetLoopImpl(ADPCM_STATE* adpcm_loop_state) {
     rspa.adpcm_loop_state = adpcm_loop_state;
 }
 
+#ifndef LUS_ARM // arm/src/mixer_neon.h
 void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state) {
     uint8_t* in = BUF_U8(rspa.in);
     int16_t* out = BUF_S16(rspa.out);
@@ -258,7 +267,9 @@ void aADPCMdecImpl(uint8_t flags, ADPCM_STATE state) {
     }
     memcpy(state, out - 16, 16 * sizeof(int16_t));
 }
+#endif
 
+#ifndef LUS_ARM // arm/src/mixer_neon.h
 void aResampleImpl(uint8_t flags, uint16_t pitch, RESAMPLE_STATE state) {
     int16_t tmp[16];
     int16_t* in_initial = BUF_S16(rspa.in);
@@ -307,6 +318,7 @@ void aResampleImpl(uint8_t flags, uint16_t pitch, RESAMPLE_STATE state) {
     state[5] = i;
     memcpy(state + 8, in, 8 * sizeof(int16_t));
 }
+#endif
 
 void aEnvSetup1Impl(uint8_t initial_vol_wet, uint16_t rate_wet, uint16_t rate_left, uint16_t rate_right) {
     rspa.vol_wet = (uint16_t)(initial_vol_wet << 8);
@@ -320,6 +332,7 @@ void aEnvSetup2Impl(uint16_t initial_vol_left, uint16_t initial_vol_right) {
     rspa.vol[1] = initial_vol_right;
 }
 
+#ifndef LUS_ARM // arm/src/mixer_neon.h
 void aEnvMixerImpl(uint16_t in_addr, uint16_t n_samples, bool swap_reverb, bool neg_3, bool neg_2, bool neg_left,
                    bool neg_right, int32_t wet_dry_addr, u32 unk) {
     int16_t* in = BUF_S16(in_addr);
@@ -355,6 +368,7 @@ void aEnvMixerImpl(uint16_t in_addr, uint16_t n_samples, bool swap_reverb, bool 
         n -= 8;
     } while (n > 0);
 }
+#endif
 
 static void aMixImplRef(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t out_addr) {
     int nbytes = ROUND_UP_32(ROUND_DOWN_16(count << 4));
@@ -383,6 +397,7 @@ static void aMixImplRef(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t
     }
 }
 
+#ifndef LUS_ARM // arm/src/mixer_neon.h
 void aMixImpl(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t out_addr) {
 #if defined(__SSE2__) || defined(_M_AMD64)
     aMixImplSSE2(count, gain, in_addr, out_addr);
@@ -392,6 +407,7 @@ void aMixImpl(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t out_addr)
     aMixImplRef(count, gain, in_addr, out_addr);
 #endif
 }
+#endif
 
 void aS8DecImpl(uint8_t flags, ADPCM_STATE state) {
     uint8_t* in = BUF_U8(rspa.in);
@@ -430,6 +446,7 @@ void aS8DecImpl(uint8_t flags, ADPCM_STATE state) {
     memcpy(state, out - 16, 16 * sizeof(int16_t));
 }
 
+#ifndef LUS_ARM // arm/src/mixer_neon.h
 void aAddMixerImpl(uint16_t count, uint16_t in_addr, uint16_t out_addr) {
     int16_t* in = BUF_S16(in_addr);
     int16_t* out = BUF_S16(out_addr);
@@ -472,6 +489,7 @@ void aAddMixerImpl(uint16_t count, uint16_t in_addr, uint16_t out_addr) {
         nbytes -= 16 * sizeof(int16_t);
     } while (nbytes > 0);
 }
+#endif
 
 void aDuplicateImpl(uint16_t count, uint16_t in_addr, uint16_t out_addr) {
     uint8_t* in = BUF_U8(in_addr);
@@ -533,6 +551,7 @@ void aInterlImpl(uint16_t in_addr, uint16_t out_addr, uint16_t n_samples) {
     } while (n > 0);
 }
 
+#ifndef LUS_ARM // arm/src/mixer_neon.h
 void aFilterImpl(uint8_t flags, uint16_t count_or_buf, int16_t* state_or_filter) {
     if (flags > A_INIT) {
         rspa.filter_count = ROUND_UP_16(count_or_buf);
@@ -584,6 +603,7 @@ void aFilterImpl(uint8_t flags, uint16_t count_or_buf, int16_t* state_or_filter)
         memcpy(state_or_filter + 8, rspa.filter, 8 * sizeof(int16_t));
     }
 }
+#endif
 
 void aHiLoGainImpl(uint8_t g, uint16_t count, uint16_t addr) {
     int16_t* samples = BUF_S16(addr);
@@ -716,7 +736,7 @@ static void aMixImplSSE2(uint16_t count, int16_t gain, uint16_t in_addr, uint16_
     }
 }
 #endif
-#if defined(__ARM_NEON)
+#if defined(__ARM_NEON) && !defined(LUS_ARM)
 #include <arm_neon.h>
 static const int32_t x4000Arr[4] = { 0x4000, 0x4000, 0x4000, 0x4000 };
 void aMixImplNEON(uint16_t count, int16_t gain, uint16_t in_addr, uint16_t out_addr) {

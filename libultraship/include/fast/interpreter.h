@@ -1,4 +1,7 @@
 #pragma once
+#ifdef LUS_ARM
+#include "fast_arm.h" // the console: arm/src/gfx_arm.c draws
+#else
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -740,3 +743,4 @@ extern "C" void gfx_texture_cache_clear();
 extern "C" void gfx_shader_cache_clear();
 extern "C" int gfx_create_framebuffer(uint32_t width, uint32_t height, uint32_t native_width, uint32_t native_height,
                                       uint8_t resize, bool forceFixedAspect = false);
+#endif // LUS_ARM

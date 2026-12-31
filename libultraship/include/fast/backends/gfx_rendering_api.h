@@ -1,4 +1,7 @@
 #pragma once
+#ifdef LUS_ARM
+#include "fast_arm.h" // the console: arm/src/gfx_arm.c draws
+#else
 
 #include <stdint.h>
 
@@ -185,3 +188,4 @@ class GfxRenderingAPI {
     bool mPrimDepthDirty = true;
 };
 } // namespace Fast
+#endif // LUS_ARM
