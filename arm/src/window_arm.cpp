@@ -1,6 +1,7 @@
 // window_arm.cpp -- libultraship's window and "interpreter" on the console: the names the game's code calls, on gfx_arm.c and gpu_draw_arm.c.
 #include "fast/Fast3dWindow.h"
 #include "fast/FastMouseStateManager.h"
+#include "fast/Fast3dGui.h"
 
 #include "ship/Context.h"
 
@@ -23,6 +24,7 @@ extern "C" void gfx_shader_cache_clear() {}
 extern "C" int gfx_create_framebuffer(uint32_t width, uint32_t height, uint32_t, uint32_t, uint8_t resize) { return gfx_frame_buffer((int)width, (int)height, resize); }
 
 namespace Fast {
+bool Fast3dGui::SupportsViewports() { return false; } // (its other methods are the window backends')
 GfxExecStack g_exec_stack;
 void gfx_push_current_dir(char*) {}
 

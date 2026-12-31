@@ -1,3 +1,6 @@
+#ifdef LUS_ARM
+#include "fast/resource/type/Texture.h"
+#endif
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <fast/interpreter.h>
 #include <fast/resource/ResourceType.h>
@@ -278,12 +281,18 @@ extern "C" void ResourceMgr_XboxUnloadScene(void) {
 // its notes stopped first, or an audio reset), so does the cache (ResourceMgr_XboxReleaseFonts): the font, and the
 // samples no font still loaded uses (a font holds its samples by pointer, and fonts share samples).
 extern "C" void ResourceMgr_XboxUnloadAudio(void) {
+#ifdef LUS_ARM // (the console has the memory: all of it stays)
+    return;
+#endif
     size_t n = Ship::Context::GetRawInstance()->GetResourceManager()->UnloadCachedUnder(
         { "audio/fonts/", "audio/samples/" }, {});
     SPDLOG_INFO("lus-x: {} sound fonts and samples unloaded: loaded again as the music needs them", n);
 }
 
 extern "C" void ResourceMgr_XboxReleaseFonts(const char* const* fonts, int count) {
+#ifdef LUS_ARM // (the console has the memory: all of it stays)
+    return;
+#endif
     auto resources = Ship::Context::GetRawInstance()->GetResourceManager();
     auto released = [&](std::string_view path) {
         for (int i = 0; i < count; i++) {
