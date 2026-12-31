@@ -6,7 +6,7 @@ r=${RUNS:-/dev/shm/oot/run}/$2; here=$(cd "$(dirname "$0")/../../.." && pwd)
 mkdir -p "$r/shots" "$r/save/Save"; find "$r/shots" "$r/save/Save" -type f -delete 2>/dev/null; rm -f "$r/oot.log" "$r/prof.txt" "$r/shipofharkinian.json"
 cp "$1" "$r/oot.arm"; for f in oot.o2r soh.o2r; do ln -sfn "${DATA:-$here/data}/$f" "$r/$f"; done
 [ -n "$SAVE" ] && cp "$SAVE"/* "$r/save/Save/"
-{ echo "testclock=1"; for k in $INI; do echo "$k"; done; } > "$r/oot.ini"
+{ for k in $INI; do echo "$k"; done; echo "testclock=1"; } > "$r/oot.ini"
 so=$here/build-arm/stub/libasound.so.2; src=$here/tools/arm/test/alsastub.c; mkdir -p "$here/build-arm/stub"
 [ "$so" -nt "$src" ] || python3 -m ziglang cc -target arm-linux-gnueabihf.2.29 -mcpu=cortex_a7 -O1 -w -shared -Wl,-soname,libasound.so.2 -o "$so" "$src"
 cp -f "$here/build-arm/link/libmali.so.1" "$here/build-arm/stub/"

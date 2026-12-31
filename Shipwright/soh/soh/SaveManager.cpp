@@ -36,6 +36,9 @@ using namespace std::string_literals;
 
 // the folder of global.sav (the settings the three slots share) and, but on the Xbox, of the slots' files too
 static std::string SaveFolder() {
+#ifdef LUS_ARM
+    return "save/Save"; // where the console's earlier builds have them
+#endif
     return Ship::Context::GetPathRelativeToAppDirectory("Save");
 }
 

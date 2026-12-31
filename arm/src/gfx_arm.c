@@ -38,6 +38,7 @@ static inline uint32_t seg(uint32_t a) { return (a & 1) ? (sSegment[a >> 24] ? s
 static GpuFrame *sF;                    /* the picture being described */
 static uint32_t sPic;                   /* its number */
 static int sW, sH;                      /* the screen */
+static int sWideOn = 1;                 /* oot.ini widescreen; 0: only the 4:3 picture in the middle is drawn */
 unsigned gGfxMade, gGfxDropped, gGfxTris, gGfxCut, gGfxBehind, gGfxAway, gGfxOff, gGfxLit;
 double gGfxMs, gGfxWaited;
 
@@ -64,7 +65,7 @@ int gfx_frame_buffer(int w, int h, int resize)
     else { sFb[sFbN].realW = resize ? w * 4 : w; sFb[sFbN].realH = resize ? h * 4 : h; }
     return sFbN++;
 }
-void gfx_size(int *w, int *h) { gpu_screen(w, h); }
+void gfx_size(int *w, int *h) { gpu_screen(w, h); if (!sWideOn && *w * 3 > *h * 4) *w = *h * 4 / 3; }
 
 static float aspect(void) { return sInto == 0 || sFb[sInto].wide ? (float)(sH * 4) / (float)(sW * 3) : 1.0f; }      /* the 4:3 picture in the middle of a wide one */
 static float into_w(void) { return sInto ? (float)sFb[sInto].w : SCREEN_W320; }
@@ -616,6 +617,13 @@ static int tile_look(int number, Look *l)
         l->t = &fb;
         l->u0 = -t->uls * 0.25f * fb.iu;
         l->v0 = 1.0f - t->ult * 0.25f * fb.iv;
+        if (sFb[sTexFb].wide && !sWideOn && sW * 3 > sH * 4)    /* (the 4:3 picture's part of the screen's) */
+        {
+            const float k = (float)(sH * 4) / (float)(sW * 3);
+
+            fb.iu *= k;
+            l->u0 = l->u0 * k + (1.0f - k) * 0.5f;
+        }
         l->wu = l->wv = 2;
         return 1;
     }
@@ -1099,6 +1107,13 @@ static int scissor(int flat, int16_t *out)
     t = (int)floorf(y0 * ys + 0.5f); b = (int)floorf(y1 * ys + 0.5f);
     if (l < 0) l = 0;
     if (t < 0) t = 0;
+    if (!sWideOn && sInto == 0 && sW * 3 > sH * 4)
+    {
+        const int bar = (sW - sH * 4 / 3) / 2;
+
+        if (l < bar) l = bar;
+        if (r > sW - bar) r = sW - bar;
+    }
     if (r > rw) r = rw;
     if (b > rh) b = rh;
     if (r <= l || b <= t) return 0;
@@ -2496,4 +2511,4 @@ void gfx_pick(float x, float y, const char *(*named)(const void *))
 }
 void gfx_depth_ask(float x, float y) { (void)x; (void)y; }
 
-void gfx_init(void) { gpu_screen(&sW, &sH); }
+void gfx_init(void) { gpu_screen(&sW, &sH); sWideOn = arm_cfg_int("widescreen", 1); }
