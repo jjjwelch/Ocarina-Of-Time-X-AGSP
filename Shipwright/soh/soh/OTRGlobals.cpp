@@ -151,6 +151,7 @@ extern "C" double gLusxCyclesPerMs;               // xbox/src/xbox_main.cpp: the
 #define XBOX_STEP(s) LusXbox_Step(s)
 #ifdef LUS_ARM
 extern "C" int arm_pace(int fields); // arm/src/arm_sys.c
+extern "C" int arm_cfg_int(const char* key, int def);
 extern "C" void arm_picture_done(void);
 #endif
 
@@ -176,6 +177,13 @@ static void LusXbox_GovernFps(double tickStart, double rendered, double renderWa
     static int sOver, sUnder, sTicks, sHold, sLongTicks;
     static double sLongest;
     double end = LusXbox_Seconds();
+#ifdef LUS_ARM
+    static const int sFixed = arm_cfg_int("testclock", 0) ? 60 : arm_cfg_int("fps", 0); // oot.ini: 60, 30 or 20; 0: as it goes
+    if (sFixed) {
+        sXboxFps = std::max(sFixed, 60 / std::max(updateRate, 1));
+        return;
+    }
+#endif
 
     if (sXboxMenuRan) { // a tick that sat in the port's menu says nothing about what ticks cost
         sXboxMenuRan = false;

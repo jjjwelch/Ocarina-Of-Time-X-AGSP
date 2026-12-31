@@ -78,7 +78,8 @@ int TS_JoystickRumble(SDL_Joystick* j, Uint16 a, Uint16 b, Uint32 ms) { return 0
 /* frames that are not saved are not drawn (the draw calls return at once), unless SB_DRAWALL=1, or from swap SB_DRAWFROM on */
 static int every, from, to = 1 << 30, ini, last, heat; static const char* dir;
 static void setup(void) { if (ini) return; ini = 1; const char* e = getenv("SB_SHOT"); if (e) sscanf(e, "%d:%d:%d", &every, &from, &to); dir = getenv("SB_SHOTDIR"); if (!dir) dir = "."; last = env("SB_FRAMES", 0); heat = env("SB_HEAT", 0); }
-int gTestDraw(void) { static int all = -1; static int df; if (all < 0) { setup(); all = getenv("SB_DRAWALL") != 0; df = env("SB_DRAWFROM", 1 << 30); } if (gTestSwaps >= df) return 1; return all || (every && gTestSwaps >= from && gTestSwaps <= to && (gTestSwaps - from) % every == 0); }
+int gTestShoot = -1; char gTestName[64];      /* the game's side wants a picture then, called so */
+int gTestDraw(void) { if (gTestSwaps == gTestShoot) return 1; static int all = -1; static int df; if (all < 0) { setup(); all = getenv("SB_DRAWALL") != 0; df = env("SB_DRAWFROM", 1 << 30); } if (gTestSwaps >= df) return 1; return all || (every && gTestSwaps >= from && gTestSwaps <= to && (gTestSwaps - from) % every == 0); }
 static long nCalls, nVerts, nPrg, nTex, nUp, nBuf;
 static void (*rDA)(GLenum, GLint, GLsizei); static void (*rDE)(GLenum, GLsizei, GLenum, const void*); static void (*rCl)(GLbitfield); static void (*rUse)(GLuint); static void (*rBT)(GLenum, GLuint);
 static void (*rSS)(GLuint, GLsizei, const GLchar* const*, const GLint*); static void (*rEn)(GLenum); static void (*rDi)(GLenum); static void (*rBF)(GLenum, GLenum); static void (*rFB)(GLenum, GLuint); static void (*rCC)(GLfloat, GLfloat, GLfloat, GLfloat);
@@ -118,8 +119,8 @@ static void bye(void) { fprintf(stderr, "TEST: %d swaps; per swap: %.1f draws, %
 extern void arm_window_loading(void) __attribute__((weak));
 void TS_GL_SwapWindow(SDL_Window* w) {
     { static int loading; if (arm_window_loading && loading < 1) { loading++; return; } }      /* the LOADING picture, in both buffers, counts as one */
-    if (gTestDraw() && every) { char p[600]; unsigned char* b = malloc(W * H * 4); static void (*rp)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*); if (!rp) rp = (void*)E(eglGetProcAddress)("glReadPixels");
-        rp(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, b); snprintf(p, sizeof p, "%s/f%05d.ppm", dir, gTestSwaps); FILE* f = fopen(p, "wb"); fprintf(f, "P6 %d %d 255\n", W, H);
+    if (gTestDraw() && (every || gTestSwaps == gTestShoot)) { char p[600]; unsigned char* b = malloc(W * H * 4); static void (*rp)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*); if (!rp) rp = (void*)E(eglGetProcAddress)("glReadPixels");
+        rp(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, b); snprintf(p, sizeof p, "%s/f%05d%s.ppm", dir, gTestSwaps, gTestSwaps == gTestShoot ? gTestName : ""); FILE* f = fopen(p, "wb"); fprintf(f, "P6 %d %d 255\n", W, H);
         for (int y = H - 1; y >= 0; y--) for (int x = 0; x < W; x++) fwrite(b + (y * W + x) * 4, 1, 3, f); fclose(f); free(b); }
     { extern volatile uint64_t arm_pad_guide_ms; static int hm = -1; if (hm < 0) hm = env("SB_HOME", 1 << 30); if (gTestSwaps >= hm) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); arm_pad_guide_ms = ts.tv_sec * 1000ull + ts.tv_nsec / 1000000; } }     /* Home held from then on */
     /* SB_PACE=n: a 60 Hz display on which every picture takes n of its beats */

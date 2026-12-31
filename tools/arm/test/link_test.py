@@ -11,10 +11,12 @@ gs = {g["name"]: g for g in A.groups()}
 def cc(path, g, inc=[]):
     o = os.path.join(W, os.path.basename(path) + ".o"); src = os.path.join(HERE, path)
     if os.path.isfile(o) and os.path.getmtime(o) > os.path.getmtime(src): return o
-    cmd = A.compile_cmd(gs[g], src, o); i = cmd.index("-x"); subprocess.check_call(cmd[:i] + inc + ["-w"] + cmd[i:]); return o
+    cmd = A.compile_cmd(gs[g], src, o); i = cmd.index("-x"); r = subprocess.run(cmd[:i] + inc + ["-w"] + cmd[i:], capture_output=True, text=True)
+    if r.returncode: sys.exit(r.stderr[-3000:])
+    return o
 src = open(os.path.join(HERE, "testsdl.c")).read()
 sdl = sum([["--redefine-sym", "SDL_%s=TS_%s" % (n, n)] for n in sorted(set(re.findall(r"\bTS_(\w+)\(", src)))], [])
-objs = [cc("testsdl.c", "arm", ["-I", os.environ.get("KHR", SDL)]), cc("testgame.c", "game")]
+objs = [cc("testsdl.c", "arm", ["-I", os.environ.get("KHR", SDL)]), cc("testgame.c", "game"), cc("testname.cpp", "lus")]
 for o in open(os.path.join(A.OUT, "link", "objs.txt")).read().split("\n"):
     red = []
     if "/obj/arm/" in o and re.search(r"/arm_\w+\.", o): red = list(sdl)

@@ -1191,6 +1191,10 @@ static void placed(GpuMat *w)
 
 static float sSpan[4];                  /* a rectangle's texture coordinates, in texels: s from, to, t from, to */
 
+/* for looking into it (tools/arm/test): what the materials of a picture are made of */
+int gGfxPick;
+static struct { uint32_t cc0, cc1, ml, mh, geo, prim, env, addr, w, h; int fmt, siz, stage; } sPick[GPU_MAX_MATS];
+
 /* the material for the state as it is, and the rest of sM. `flat`: a rectangle (no depth, no fog) */
 static void material(int persp, int flat, int tile)
 {
@@ -1234,7 +1238,6 @@ static void material(int persp, int flat, int tile)
     if (sM.fog == 3 && sM.fogAll == 0) { w.fog = 0; sM.fog = 0; }
     alpha = blend || ref;
     c = comb_of(two, sM.fog == 1 || sM.fog == 2, alpha);
-again:
     if (c->stage == GPU_X_LIT) gGfxLit++;
     sM.comb = c;
     need0 = c->stage != GPU_X_NONE;
@@ -1318,8 +1321,12 @@ again:
     sM.needs = (w.fog ? GPU_FOGGED : 0) | (w.stage && !w.texa ? GPU_TINTED | GPU_OFFSET : 0) | (alpha ? GPU_FAINT : 0);
     if (w.stage == GPU_X_LIT) sM.needs |= GPU_FAINT;
     sM.m = mat_use(&w, &sM.mi);
-    (void)solid;
-    if (0) goto again;
+    if (UNLIKELY(gGfxPick) && sM.m)
+    {
+        sPick[sM.mi].cc0 = sCc0; sPick[sM.mi].cc1 = sCc1; sPick[sM.mi].ml = sModeL; sPick[sM.mi].mh = sModeH; sPick[sM.mi].geo = sGeo; sPick[sM.mi].prim = sPrim; sPick[sM.mi].env = sEnv;
+        sPick[sM.mi].addr = t0 ? t0->addr : 0; sPick[sM.mi].w = t0 ? t0->w : 0; sPick[sM.mi].h = t0 ? t0->h : 0; sPick[sM.mi].fmt = t0 ? t0->fmt : -1; sPick[sM.mi].siz = t0 ? t0->siz : -1;
+        sPick[sM.mi].stage = c->stage;
+    }
 }
 
 /* what a vertex needs of the shader (GPU_FOGGED...) */
@@ -2450,6 +2457,39 @@ uint16_t gfx_depth(float x, float y)
     }
     best = best * 0.5f + 0.5f;
     return best <= 0.0f ? 0 : best >= 1.0f ? 65532 : (uint16_t)(best * 65532.0f);
+}
+/* what is drawn at that place of the screen (0..1 from the left, from the top), into the log */
+void gfx_pick(float x, float y, const char *(*named)(const void *))
+{
+    const float px = x * 2.0f - 1.0f, py = 1.0f - y * 2.0f;
+    uint32_t i, k;
+
+    for (i = 0; sLast && i < sLast->nrun; i++)
+    {
+        const GpuRun *r = &sLast->run[i];
+        const GpuMat *m = &sLast->mat[r->mat];
+
+        for (k = r->first; k < r->first + r->count; k += 3)
+        {
+            const GpuVtx *v[3] = { &sLast->v[sLast->idx[k]], &sLast->v[sLast->idx[k + 1]], &sLast->v[sLast->idx[k + 2]] };
+            float e[3], z;
+            int n;
+
+            for (n = 0; n < 3; n++)
+            {
+                const GpuVtx *b = v[(n + 1) % 3], *c = v[(n + 2) % 3];
+
+                e[n] = (b->x - px * b->w) * (c->y - py * c->w) - (b->y - py * b->w) * (c->x - px * c->w);
+            }
+            if (!((e[0] >= 0 && e[1] >= 0 && e[2] >= 0) || (e[0] <= 0 && e[1] <= 0 && e[2] <= 0))) continue;
+            z = e[0] * v[0]->w + e[1] * v[1]->w + e[2] * v[2]->w;
+            z = z != 0 ? (e[0] * v[0]->z + e[1] * v[1]->z + e[2] * v[2]->z) / z : 0;
+            arm_log("PICK z %.5f run %u phase %d place %d list %d stage %d(%d) tex %d %s %ux%u fmt %d/%d | cc %06x %08x ml %08x mh %06x geo %06x prim %08x env %08x | col %08x %08x %08x ofs %08x needs %d ref %d test %d write %d decal %d nota %d texa %d a0 %d fog %d k0 %.2f %.2f %.2f %.2f uv %.2f %.2f\n", z, (unsigned)i, r->phase, r->place, m->list, m->stage,
+                    sPick[r->mat].stage, m->tex, sPick[r->mat].addr ? named((const void *)sPick[r->mat].addr) : "-", (unsigned)sPick[r->mat].w, (unsigned)sPick[r->mat].h, sPick[r->mat].fmt, sPick[r->mat].siz, (unsigned)sPick[r->mat].cc0 & 0xFFFFFF,
+                    (unsigned)sPick[r->mat].cc1, (unsigned)sPick[r->mat].ml, (unsigned)sPick[r->mat].mh, (unsigned)sPick[r->mat].geo, (unsigned)sPick[r->mat].prim, (unsigned)sPick[r->mat].env,
+                    (unsigned)v[0]->col, (unsigned)v[1]->col, (unsigned)v[2]->col, (unsigned)v[0]->ofs, r->needs, m->ref, m->test, m->write, m->decal, m->nota, m->texa, m->a0, m->fog, m->k0[0], m->k0[1], m->k0[2], m->k0[3], v[0]->u, v[0]->v);
+        }
+    }
 }
 void gfx_depth_ask(float x, float y) { (void)x; (void)y; }
 

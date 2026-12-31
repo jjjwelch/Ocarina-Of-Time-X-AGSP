@@ -1,7 +1,9 @@
 /* testgame.c -- the game's side of the test build (see testsdl.c):
  *   SB_ENTR=0x..[,0x..]  straight into those entrances, SB_STAY=n ticks in each (default: the last one for ever); SB_AGE=1: a child (0: grown up);
  *                        SB_TIME=0x8000: noon; SB_CS=0xFFF0: that cutscene
+ *   SB_TOUR=a:b          the scenes a to b, each from its first way in, for SB_STAY ticks, and a picture at the end of each
  *   SB_POS="x y z yaw"   Link is put there, SB_AT ticks after he came (default 20)
+ *   SB_PICK="x y"        what is drawn there (0..1) goes into oot.log, when a picture is taken (SB_TOUR)
  *   SB_ITEM=n            that item is given */
 #include <libultraship/libultra.h>
 #include "global.h"
@@ -47,8 +49,38 @@ void T_process(Gfx *commands)
     static int ticks, at, n;
     const char *p = getenv("SB_ENTR"), *q;
     int i;
+    extern int gTestShoot;
+    extern char gTestName[64];
+    static int scene = -1, to;
 
     ticks++;
+    if (getenv("SB_TOUR") && ticks >= 3 && (n == 0 || ticks - at >= env("SB_STAY", 60)))
+    {
+        if (scene < 0 && sscanf(getenv("SB_TOUR"), "%d:%d", &scene, &to) == 2) scene--;
+        for (scene++; scene <= to; scene++)
+        {
+            for (i = 0; i < ENTR_MAX && gEntranceTable[i].scene != scene; i++) {}
+            if (i < ENTR_MAX) break;
+        }
+        if (scene > to) { extern void arm_exit_now(void); printf("TEST: all scenes seen\n"); arm_exit_now(); }
+        printf("TEST: scene %d\n", scene);
+        go(i);
+        at = ticks;
+        n++;
+    }
+    if (scene >= 0 && ticks - at == env("SB_STAY", 60) - 6) { snprintf(gTestName, sizeof(gTestName), "_s%03d", scene); gTestShoot = gTestSwaps + 6; }
+    {
+        extern int gGfxPick;
+        extern void gfx_pick(float x, float y, const char *(*named)(const void *));
+        extern const char *T_named(const void *);
+        float x, y;
+
+        if (getenv("SB_PICK") && sscanf(getenv("SB_PICK"), "%f %f", &x, &y) == 2)
+        {
+            if (scene >= 0 && ticks - at == env("SB_STAY", 60) - 3) gfx_pick(x, y, T_named);
+            gGfxPick = 1;
+        }
+    }
     if (p && ticks >= 3 && (n == 0 || (getenv("SB_STAY") && ticks - at >= env("SB_STAY", 60))))
     {
         for (q = p, i = 0; q && i < n; i++) q = strchr(q, ',') ? strchr(q, ',') + 1 : NULL;
