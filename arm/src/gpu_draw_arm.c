@@ -292,7 +292,7 @@ static Prog *program(Key key)
     else if (!stage) { c = "vCol.rgb"; a = solid ? "1.0" : "vCol.a"; }
     else
     {
-        c = k & P_TEXA ? "vCol.rgb" : k & P_LERP ? "mix(vOfs.rgb, vCol.rgb, t.rgb)" : white ? "t.rgb" : "vCol.rgb * t.rgb";
+        c = k & P_TEXA ? "vCol.rgb" : k & P_LERP ? "vOfs.rgb + vCol.rgb * t.rgb" : white ? "t.rgb" : "vCol.rgb * t.rgb";
         a = k & P_NOTA ? (solid ? "1.0" : "vCol.a") : solid ? "t.a" : "vCol.a * t.a";
     }
     needCol = stage == GPU_X_LIT || strstr(c, "vCol") != NULL || (alpha && strstr(a, "vCol") != NULL);
@@ -300,15 +300,16 @@ static Prog *program(Key key)
     n = snprintf(vs, sizeof(vs), "attribute vec4 aPos;\n");
     if (stage) n += snprintf(vs + n, sizeof(vs) - n, "attribute highp vec2 aUV;\nvarying %s vec2 vUV;\n", hp);
     if (two) n += snprintf(vs + n, sizeof(vs) - n, "varying %s vec2 vUV2;\nuniform highp vec4 uUv2;\n", hp);
-    if (needCol) n += snprintf(vs + n, sizeof(vs) - n, "attribute lowp vec4 aCol;\nvarying lowp vec4 vCol;\n");
+    if (needCol) n += snprintf(vs + n, sizeof(vs) - n, "attribute lowp vec4 aCol;\nvarying %s vec4 vCol;\n", k & P_LERP ? "mediump" : "lowp");
     if (ofs) n += snprintf(vs + n, sizeof(vs) - n, "attribute lowp vec4 aOfs;\nvarying lowp vec4 vOfs;\n");
-    snprintf(vs + n, sizeof(vs) - n, "void main() {\n gl_Position = aPos;\n%s%s%s%s}\n", stage ? " vUV = aUV;\n" : "", two ? " vUV2 = aUV * uUv2.xy + uUv2.zw;\n" : "", needCol ? " vCol = aCol;\n" : "", ofs ? " vOfs = aOfs;\n" : "");
+    snprintf(vs + n, sizeof(vs) - n, "void main() {\n gl_Position = aPos;\n%s%s%s%s}\n", stage ? " vUV = aUV;\n" : "", two ? " vUV2 = aUV * uUv2.xy + uUv2.zw;\n" : "", needCol ? (k & P_LERP ? " vCol = vec4(aCol.rgb - aOfs.rgb, aCol.a);\n" : " vCol = aCol;\n") : "", ofs ? " vOfs = aOfs;\n" : "");
     n = snprintf(fs, sizeof(fs), "precision mediump float;\n");
     if (stage) n += snprintf(fs + n, sizeof(fs) - n, "varying %s vec2 vUV;\nuniform sampler2D uTex;\n", hp);
     if (two) n += snprintf(fs + n, sizeof(fs) - n, "varying %s vec2 vUV2;\nuniform sampler2D uTex2;\n", hp);
     if (stage == GPU_X_MIX || stage >= GPU_X_SUM) n += snprintf(fs + n, sizeof(fs) - n, "uniform mediump vec4 uK0;\n");
-    if (stage >= GPU_X_SUM) n += snprintf(fs + n, sizeof(fs) - n, "uniform mediump vec4 uK1;\nuniform mediump vec4 uK2;\n");
-    if (needCol) n += snprintf(fs + n, sizeof(fs) - n, "varying lowp vec4 vCol;\n");
+    if (stage == GPU_X_MIX || stage >= GPU_X_SUM) n += snprintf(fs + n, sizeof(fs) - n, "uniform mediump vec4 uK1;\n");
+    if (stage >= GPU_X_SUM) n += snprintf(fs + n, sizeof(fs) - n, "uniform mediump vec4 uK2;\n");
+    if (needCol) n += snprintf(fs + n, sizeof(fs) - n, "varying %s vec4 vCol;\n", k & P_LERP ? "mediump" : "lowp");
     if (ofs) n += snprintf(fs + n, sizeof(fs) - n, "varying lowp vec4 vOfs;\n");
     if (k & P_FOG) n += snprintf(fs + n, sizeof(fs) - n, "uniform lowp vec3 uFog;\n");
     if (k & P_GRAY) n += snprintf(fs + n, sizeof(fs) - n, "uniform lowp vec4 uGray;\n");
@@ -318,7 +319,7 @@ static Prog *program(Key key)
     if (two) n += snprintf(fs + n, sizeof(fs) - n, " vec4 t2 = texture2D(uTex2, vUV2)%s;\n", k & P_A1 ? ".aaaa" : "");
     switch (stage)
     {
-        case GPU_X_MIX: n += snprintf(fs + n, sizeof(fs) - n, " t = mix(t, t2, uK0);\n"); break;
+        case GPU_X_MIX: n += snprintf(fs + n, sizeof(fs) - n, " t = t * uK1 + t2 * uK0;\n"); break;
         case GPU_X_PROD: n += snprintf(fs + n, sizeof(fs) - n, " t *= t2;\n"); break;
         case GPU_X_VMIX: n += snprintf(fs + n, sizeof(fs) - n, " t = mix(t, t2, vOfs.a);\n"); break;
         case GPU_X_SUM: n += snprintf(fs + n, sizeof(fs) - n, " t = clamp(t * uK0 + t2 * (uK1 + t * uK2), 0.0, 1.0);\n"); break;
@@ -540,7 +541,8 @@ static void draw(const GpuMat *m, unsigned needs, uint32_t first, uint32_t count
             use_tex(1, m->tex2 ? m->tex2 : m->tex, m->filter, m->wu2, m->wv2);
             if (memcmp(p->uv2, at, 16) != 0) { memcpy(p->uv2, at, 16); glUniform4fv(p->uUv2, 1, at); }
             if (m->stage == GPU_X_MIX || m->stage >= GPU_X_SUM) constant(p, 0, m->k0);
-            if (m->stage >= GPU_X_SUM) { constant(p, 1, m->k1); constant(p, 2, m->k2); }
+            if (m->stage == GPU_X_MIX) { const float rest[4] = { 1.0f - m->k0[0], 1.0f - m->k0[1], 1.0f - m->k0[2], 1.0f - m->k0[3] }; constant(p, 1, rest); }
+            else if (m->stage >= GPU_X_SUM) { constant(p, 1, m->k1); constant(p, 2, m->k2); }
         }
     }
     glDrawElements(GL_TRIANGLES, (GLsizei)count, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)(first * 2));
@@ -755,7 +757,8 @@ static int sThreaded;
 static pthread_mutex_t sMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sCv = PTHREAD_COND_INITIALIZER;
 static uint32_t sPut, sTaken, sDone;            /* pictures handed in / begun / finished with */
-static double sDrawMs, sSwapMs, sWaitMs, sRecent;
+static double sDrawMs, sSwapMs, sWaitMs, sGpuMs;
+static volatile int sAsk;
 static uint32_t sPicN;
 
 static double now_ms(void)
@@ -805,12 +808,23 @@ static void show(GpuFrame *f)
     double t0 = now_ms(), t1, t2;
 
     draw_frame(f);
+    if (sAsk)                           /* how long the chip takes for all of it: only when there is time to wait for that */
+    {
+        double d;
+
+        glFinish();
+        d = now_ms() - t0;
+        pthread_mutex_lock(&sMu);
+        sAsk = 0;
+        sGpuMs = sGpuMs <= 0 ? d : sGpuMs + (d - sGpuMs) * 0.5;
+        pthread_mutex_unlock(&sMu);
+    }
     t1 = now_ms();
     arm_window_swap();
     t2 = now_ms();
     if (sSwap && t2 - t1 > 1.0) arm_display_beat(t2 * 1e3);     /* it waited for the display: this is one of its beats */
     pthread_mutex_lock(&sMu);
-    sRecent += (t2 - t0 - sRecent) * 0.1; sDrawMs += t1 - t0; sSwapMs += t2 - t1; sPicN++;
+    sDrawMs += t1 - t0; sSwapMs += t2 - t1; sPicN++;
     pthread_mutex_unlock(&sMu);
 }
 
@@ -920,12 +934,13 @@ void gpu_frame_wait(void)
     sWaitMs += now_ms() - t0;
 }
 
+void gpu_ask_ms(void) { sAsk = 1; }
 double gpu_last_ms(void)
 {
     double r;
 
     pthread_mutex_lock(&sMu);
-    r = sRecent;
+    r = sGpuMs;
     pthread_mutex_unlock(&sMu);
     return r;
 }

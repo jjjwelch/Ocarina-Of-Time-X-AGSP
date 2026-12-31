@@ -5,6 +5,7 @@
  *   SB_LEVEL=n               once the menus are there, that level (0-42), with its own vehicle; SB_PLAYERS=n
  *   SB_PAD=file              made-up pads: lines "from to pad buttons(hex, 1 << SDL_CONTROLLER_BUTTON_x) leftx lefty rightx righty"
  *   SB_HEAT=1 (2: also straight on the screen)  every pixel drawn adds 1/255 of white: the picture is the number of times each was shaded
+ *   SB_HEAT=4                every shader draws its number (out.txt has what they are)
  *   SB_PROF=n                from swap n on, where the CPU is, every millisecond of its time: prof.txt (address count, 16-byte blocks) */
 #define _GNU_SOURCE
 #include <EGL/egl.h>
@@ -85,7 +86,7 @@ static void (*rDA)(GLenum, GLint, GLsizei); static void (*rDE)(GLenum, GLsizei, 
 static void (*rSS)(GLuint, GLsizei, const GLchar* const*, const GLint*); static void (*rEn)(GLenum); static void (*rDi)(GLenum); static void (*rBF)(GLenum, GLenum); static void (*rFB)(GLenum, GLuint); static void (*rCC)(GLfloat, GLfloat, GLfloat, GLfloat);
 static void (*rTI)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*); static void (*rBD)(GLenum, GLsizeiptr, const void*, GLenum); static GLenum (*rCS)(GLuint, GLenum);
 static GLuint fb; static int isFrag[4096]; static int blitting; GLuint gTestBlit;
-static void pre(void) { if (heat) { if (fb || heat >= 2) { rEn(GL_BLEND); rBF(GL_ONE, GL_ONE); } else { rDi(GL_BLEND); } } }
+static void pre(void) { if (heat && heat != 4) { if (fb || heat >= 2) { rEn(GL_BLEND); rBF(GL_ONE, GL_ONE); } else { rDi(GL_BLEND); } } }
 static void wDA(GLenum a, GLint b, GLsizei n) { nCalls++; nVerts += n; if (gTestDraw()) { pre(); rDA(a, b, n); } }
 static void wDE(GLenum a, GLsizei n, GLenum t, const void* p) { nCalls++; nVerts += n; if (gTestDraw()) { pre(); rDE(a, n, t, p); } }
 static void wCl(GLbitfield m) { if (gTestDraw()) rCl(m); }
@@ -99,7 +100,8 @@ static void wSS(GLuint x, GLsizei n, const GLchar* const* p, const GLint* l) {
     if (heat && x < 4096 && isFrag[x]) { int blit = 0, i; for (i = 0; i < n; i++) if (strstr(p[i], "vUV).rgb, 1.0)")) blit = 1;
         if (!blit) { static char q[128]; int c = 1; const char* t = p[0];     /* 3: about how many instructions of the Mali-400 a pixel takes, times 4 */
             if (heat == 3) { const char* v = t; for (c = 0; (v = strstr(v, "varying ")) != 0; v++) c++; if (!c) c = 1;     /* an instruction word loads one varying */
-                if (strstr(t, "mix(") && strstr(t, "uFog, ") && strstr(t, "mix(vOfs.rgb")) c++; if (strstr(t, "discard")) c++; if (strstr(t, "* uK.rgb")) c++; c *= 4; }
+                if (strstr(t, "uFog, ")) c++; if (strstr(t, "mix(t, t2")) c++; if (strstr(t, "discard")) c++; if (strstr(t, "uK2")) c += 2; if (strstr(t, "vec4 c = ")) c += 2; c *= 4; }
+            if (heat == 4) { static int id; id++; printf("SHADER %d <<%s>>\n", id, t); const char* z = q; snprintf(q, sizeof q, "precision mediump float; void main() { gl_FragColor = vec4(%d.0 / 255.0, 0.0, 0.0, 1.0); }", id); rSS(x, 1, &z, 0); return; }
             const char* z = q; snprintf(q, sizeof q, "precision mediump float; void main() { gl_FragColor = vec4(%d.0 / 255.0); }", c); rSS(x, 1, &z, 0); return; } }
     rSS(x, n, p, l); }
 #define WR(nm, r, w) if (!strcmp(n, nm)) { r = f; return w; }

@@ -83,7 +83,8 @@ void gpu_frame_put(GpuFrame *f);        /* filled in: drawn and shown when its t
 void gpu_frame_wait(void);              /* until there is room for another */
 void gpu_screen(int *w, int *h);
 void gpu_perf(double *draw, double *swap, double *wait, unsigned *pics);
-double gpu_last_ms(void);               /* what drawing the latest pictures took, one with the other */
+void gpu_ask_ms(void);                  /* time one of the next pictures, */
+double gpu_last_ms(void);               /* what the chip took for it; 0 before the first */
 #ifdef __cplusplus
 }
 #endif

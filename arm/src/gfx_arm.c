@@ -1116,7 +1116,7 @@ static struct {
     const Tex *tex;                     /* the first texture, or none */
     int persp;
     int fog;                            /* 0 none, 1 by depth, 2 the vertices' alpha, 3 one for all */
-    int bake;                           /* the fog's colour is mixed into the vertices', not into every pixel */
+    int bake;                           /* the fog's colour is mixed into the vertices' two, not into every pixel */
     uint32_t fogCol, fogAll;
     unsigned needs;                     /* the GPU_FOGGED... that make a difference to how it is drawn */
     int far, flat, primz;               /* the backdrop's depth; no depth; one depth for all */
@@ -1307,12 +1307,13 @@ static void material(int persp, int flat, int tile)
         if (w.texa && w.nota) { w.texa = w.nota = w.filter = w.wu = w.wv = w.stage = w.a0 = w.a1 = 0; w.tex = w.tex2 = 0; w.su2 = w.sv2 = w.ou2 = w.ov2 = 0; memset(w.k0, 0, 48); t0 = NULL; }
     }
     sM.fogCol = w.fogCol;
-    sM.bake = w.fog && (w.texa || !w.stage);
+    sM.bake = w.fog && w.stage != GPU_X_LIT;
     if (sM.bake) { w.fog = 0; w.fogCol = 0; }
     if (w.nota || !w.stage) { if (ref && c->alpha >= ref) ref = 0; }
     w.ref = (uint8_t)(ref > 255 ? 255 : ref);
     w.gray = sGrayOn != 0;
     if (w.gray) w.grayCol = sGray;
+    if (blend && !w.write && w.ref <= 16) w.ref = 0;    /* (what is that faint and only blended isn't worth a test) */
     w.list = blend || w.hide ? GPU_BLENDED : ref ? GPU_CUTOUT : GPU_OPAQUE;
     placed(&w);
     sM.far = w.place == GPU_BACK;
@@ -1635,11 +1636,13 @@ static inline void fogged(uint32_t *col, uint32_t *ofs, uint32_t f)
     if (!sM.bake) { *ofs = (*ofs & 0xFFFFFFu) | f << 24; return; }
     if (f)
     {
-        const uint32_t c = *col, g = sM.fogCol, i = 255 - f;
-        uint32_t k, o = c & 0xFF000000u;
+        /* what a white texel gives and what a black one does, both that much on their way to the fog: the texel goes between them as before */
+        const uint8x8_t c = vreinterpret_u8_u32(vset_lane_u32(*ofs, vdup_n_u32(*col), 1)), g = vdup_n_u8((uint8_t)f);
+        const uint16x8_t m = vmlal_u8(vmull_u8(c, vmvn_u8(g)), vreinterpret_u8_u32(vdup_n_u32(sM.fogCol)), g);
+        const uint32x2_t r = vreinterpret_u32_u8(vrshrn_n_u16(vrsraq_n_u16(m, m, 8), 8));
 
-        for (k = 0; k < 24; k += 8) o |= ((c >> k & 255) * i + (g >> k & 255) * f + 127) / 255 << k;
-        *col = o;
+        *col = (*col & 0xFF000000u) | (vget_lane_u32(r, 0) & 0xFFFFFFu);
+        if (sM.m->stage && !sM.m->texa) *ofs = (*ofs & 0xFF000000u) | (vget_lane_u32(r, 1) & 0xFFFFFFu);
     }
 }
 
