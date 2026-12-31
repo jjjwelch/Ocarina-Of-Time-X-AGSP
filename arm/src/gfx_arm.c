@@ -478,16 +478,38 @@ static uint32_t palette_sum(uint32_t tlut, int four)
     return was[at].sum;
 }
 
-/* a palette that may be shorter than what is read of it */
+/* what there is of `n` bytes of a palette, the rest clear */
+static void palette_copy(uint8_t *to, int first, uint32_t n)
+{
+    const uint32_t at = sTlut[first].at, end = sTlut[first].end, have = !THERE(at) ? 0 : end == 0 || at + n <= end ? n : end > at ? end - at : 0;
+
+    memcpy(to, (const void *)at, have);
+    memset(to + have, 0, n - have);
+}
+
+/* Where a palette is: as it lies in the memory if it does so in one piece. One of 256 colours can be two halves from different places (the two skies that
+ * fade into each other have one each). */
 static uint32_t palette_at(int n, int four)
 {
-    static uint8_t copy[16][512];
-    const uint32_t at = sTlut[n].at, want = four ? 32 : 512;
+    static struct { uint32_t a, b, pic; uint8_t bytes[512]; } made[32];
+    const uint32_t a = sTlut[n].at, b = four ? 0 : sTlut[8].at, want = four ? 32 : 512;
+    int i, old = 0;
 
-    if (!THERE(at) || sTlut[n].end == 0 || at + want <= sTlut[n].end) return at;
-    memset(copy[n], 0, want);
-    memcpy(copy[n], (const void *)at, sTlut[n].end > at ? sTlut[n].end - at : 0);
-    return (uint32_t)copy[n];
+    if (!THERE(a) && !THERE(b)) return 0;
+    if (THERE(a) && (four || b == a + 256) && (sTlut[n].end == 0 || a + want <= sTlut[n].end)) return a;
+    for (i = 0; i < 32; i++)
+    {
+        if (made[i].a == a && made[i].b == b) break;
+        if (sPic - made[i].pic > sPic - made[old].pic) old = i;
+    }
+    if (i == 32) { i = old; made[i].pic = sPic - 1; made[i].a = a; made[i].b = b; }
+    if (made[i].pic != sPic)
+    {
+        made[i].pic = sPic;
+        palette_copy(made[i].bytes, n, four ? 32 : 256);
+        if (!four) palette_copy(made[i].bytes + 256, 8, 256);
+    }
+    return (uint32_t)made[i].bytes;
 }
 
 static Load sRaw;                       /* what a texture of 32-bit texels as they are is made from (tex_make) */
