@@ -84,6 +84,7 @@ void gpu_frame_wait(void);              /* until there is room for another */
 void gpu_screen(int *w, int *h);
 void gpu_perf(double *draw, double *swap, double *wait, unsigned *pics);
 void gpu_ask_ms(void);                  /* time one of the next pictures, */
+void gpu_forget_ms(void);
 double gpu_last_ms(void);               /* what the chip took for it; 0 before the first */
 #ifdef __cplusplus
 }

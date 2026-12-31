@@ -935,6 +935,7 @@ void gpu_frame_wait(void)
 }
 
 void gpu_ask_ms(void) { sAsk = 1; }
+void gpu_forget_ms(void) { pthread_mutex_lock(&sMu); sGpuMs = 0; pthread_mutex_unlock(&sMu); }
 double gpu_last_ms(void)
 {
     double r;

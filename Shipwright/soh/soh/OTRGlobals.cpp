@@ -176,13 +176,16 @@ extern "C" uint32_t gLusxHeapCalls;
 #ifdef LUS_ARM
 extern "C" double gpu_last_ms(void); // arm/src/gpu_draw_arm.c: what the graphics chip took for a picture, when it was last asked; 0: not yet
 extern "C" void gpu_ask_ms(void);
+extern "C" void gpu_forget_ms(void);
 
 // The console's: 60 pictures a second where they fit, else 30, else the game's own 20. A tick is late when the clock says so, whatever the reason; back up
-// only where the game's thread has the time and the graphics chip was measured to have it too (gpu_ask_ms), and less readily after each time it was wrong.
+// only where the game's thread has the time and the graphics chip was measured to have it too (gpu_ask_ms). How long it may take for 60 is learnt: when
+// they didn't fit after all, what it is found to take there is too much, and that is believed less and less as time goes by.
 static void LusXbox_GovernFps(double tickStart, double rendered, double renderWaited, int frames, int updateRate) {
     static const int sFixed = arm_cfg_int("testclock", 0) ? 60 : arm_cfg_int("fps", 0); // oot.ini: 60, 30 or 20; 0: as it goes
     static double sPrevEnd, sBase, sSub, sPeriod;
-    static int sLate, sFits, sHold, sBackOff = 40, sTicks, sAt60, sDowns;
+    static int sLate, sFits, sHold, sTicks, sLearn, sDowns;
+    static double sLimit = 14.6;
     const double end = LusXbox_Seconds();
     const double budget = std::max(updateRate, 1) / 60.0;
     const uint32_t own = 60 / std::max(updateRate, 1);
@@ -202,7 +205,7 @@ static void LusXbox_GovernFps(double tickStart, double rendered, double renderWa
         const uint32_t higher = sXboxFps >= 60 ? 60 : std::max<uint32_t>(sXboxFps == 30 ? 60 : 30, own);
         const uint32_t lower = std::max<uint32_t>(sXboxFps >= 60 ? 30 : 20, own);
         const double gpu = gpu_last_ms();
-        const bool room = sBase + sSub * (higher * updateRate / 60.0) < budget * 0.92 && gpu > 0.0 && gpu < 1000.0 / higher * 0.88;
+        const bool room = sBase + sSub * (higher * updateRate / 60.0) < budget * 0.92 && gpu > 0.0 && gpu < (higher == 60 ? sLimit : 29.0);
 
         sHold = sHold > 0 ? sHold - 1 : 0;
         sLate = sPeriod > budget * 1.12 ? sLate + 1 : 0;
@@ -211,30 +214,27 @@ static void LusXbox_GovernFps(double tickStart, double rendered, double renderWa
             sXboxFps = lower;
             sLate = sFits = 0;
             sPeriod = budget;
-            sHold = sBackOff;
-            sBackOff = std::min(sBackOff * 2, 600);
+            sHold = 40;
+            sLearn = lower < 60 ? 32 : 0;
+            gpu_forget_ms();
             sDowns++;
         } else if (sFits >= 12) {
             sXboxFps = higher;
             sLate = sFits = 0;
         }
-        if (sXboxFps == 60) {
-            if (++sAt60 >= 400) { // 20 seconds of it: it does go here
-                sBackOff = 40;
-            }
-        } else {
-            sAt60 = 0;
-            if (sTicks % 8 == 0) {
-                gpu_ask_ms();
-            }
+        if (sXboxFps != 60 && sTicks % 8 == 0) {
+            gpu_ask_ms();
         }
+        if (sLearn > 0 && --sLearn == 0 && gpu > 0.0) {
+            sLimit = std::max(11.0, std::min(sLimit, gpu * 0.95));
+        }
+        sLimit = std::min(14.6, sLimit + 0.0025);
         if (++sTicks % 200 == 0) {
-            arm_log("pace: %u pictures a second; a tick: the game %.1f ms, each picture %.1f more, %.1f in all of %.0f; the graphics chip %.1f ms a picture; %d times down\n", sXboxFps,
-                    sBase * 1000.0, sSub * 1000.0, sPeriod * 1000.0, budget * 1000.0, gpu, sDowns);
+            arm_log("pace: %u pictures a second; a tick: the game %.1f ms, each picture %.1f more, %.1f in all of %.0f; the graphics chip %.1f ms a picture (60 below %.1f); %d times down\n", sXboxFps,
+                    sBase * 1000.0, sSub * 1000.0, sPeriod * 1000.0, budget * 1000.0, gpu, sLimit, sDowns);
             sDowns = 0;
         }
     } else {
-        sBackOff = 40;
         sHold = 0;
     }
     sPrevEnd = end;
