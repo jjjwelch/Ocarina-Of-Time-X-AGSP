@@ -54,7 +54,7 @@ def sprites(job):
 
 def make(job):
     path, most, folder, orig = job
-    import numpy as np, etcpak
+    import numpy as np
     from PIL import Image
     im = Image.open(path).convert("RGBA"); w, h = im.size
     top = min(most, max(256, max(w, h) // 4))
@@ -66,18 +66,26 @@ def make(job):
     clear = al.min() < 250
     if orig and orig[0] >= 2 and orig[1] >= 2:          # 8 times the game's own where the chip can keep it small, 4 times where it can't
         k = 4 if clear else 8; W, H = max(4, min(W, pot(orig[0] * k))), max(4, min(H, pot(orig[1] * k)))
-    if clear:   # what is seen through has a colour too, which the edge's texels are mixed with: that of its surroundings
+    if clear:
         pre = np.dstack([a[..., :3] * al[..., None] / 255.0, al])
-        small = np.dstack([np.asarray(Image.fromarray(pre[..., c]).resize((W, H), Image.BOX if w % W == 0 and h % H == 0 else Image.LANCZOS)) for c in range(4)])
+        pre = np.dstack([np.asarray(Image.fromarray(pre[..., c]).resize((W, H), Image.BOX if w % W == 0 and h % H == 0 else Image.LANCZOS)) for c in range(4)])
+    else: pre = np.dstack([np.asarray(Image.fromarray(a[..., c]).resize((W, H), Image.LANCZOS)) for c in range(3)] + [np.full((H, W), 255, np.float32)]).clip(0, 255)
+    return encode(np, Image, pre, clear)
+
+def encode(np, Image, small, clear):
+    """a picture, its colours multiplied by its alpha -> kind, levels, width, height, what the chip reads"""
+    import etcpak
+    H, W = small.shape[:2]
+    if clear:   # what is seen through has a colour too, which the edge's texels are mixed with: that of its surroundings
         low = np.dstack([np.asarray(Image.fromarray(small[..., c]).resize((max(1, W // 16), max(1, H // 16)), Image.BOX).resize((W, H), Image.BILINEAR)) for c in range(4)])
-        mean = pre.reshape(-1, 4).mean(0)
+        mean = small.reshape(-1, 4).mean(0)
         col = np.where(small[..., 3:] > 8, small[..., :3] * 255.0 / np.maximum(small[..., 3:], 1), np.where(low[..., 3:] > 1, low[..., :3] * 255.0 / np.maximum(low[..., 3:], 1), mean[:3] * 255.0 / max(mean[3], 1)))
         cur = np.clip(np.dstack([col, small[..., 3]]), 0, 255)
         grey = np.abs(cur[..., 0] - cur[..., 1]).max() < 6 and np.abs(cur[..., 1] - cur[..., 2]).max() < 6
         hard = ((cur[..., 3] > 40) & (cur[..., 3] < 215)).mean() < 0.03
         kind = LA88 if grey else RGBA5551 if hard else RGBA4444
     else:
-        cur = np.dstack([np.asarray(Image.fromarray(a[..., c]).resize((W, H), Image.LANCZOS)) for c in range(3)] + [np.full((H, W), 255, np.float32)]).clip(0, 255)
+        cur = small
         kind = ETC1
     out, levels = b"", 0
     while True:
@@ -106,6 +114,28 @@ def sizes(pack):
             if m: d[(int(m[1], 16), int(m[2]), int(m[3]))] = (int(m[4]), int(m[5]))
     return d
 
+def write(out, all):
+    """all: {(sum, format, size, palette): ((kind, levels, width, height, data), what it belongs to)} -> the file, and what was made"""
+    keys = sorted(all); made = [all[k][0] for k in keys]
+    body, at, same = [], 16 + 24 * len(keys), {}; at = at + 15 & ~15; first = at
+    lines = {}
+    for i in sorted(range(len(keys)), key=lambda i: (all[keys[i]][1], keys[i])):      # what is used together lies together
+        k, (kind, levels, w, h, data) = keys[i], made[i]
+        if kind > ROW8:
+            pal, plane = data
+            if plane not in same: same[plane] = at; body.append(plane + bytes(-len(plane) & 15)); at += len(body[-1])
+            data = pal + struct.pack("<I", same[plane])
+        new = data not in same
+        if new: same[data] = at
+        lines[i] = struct.pack("<IIBBBBHHII", k[0], k[3], k[1], k[2], kind, levels, w, h, same[data], len(data))
+        if new: data += bytes(-len(data) & 15); body.append(data); at += len(data)
+    head = b"".join(lines[i] for i in range(len(keys)))
+    with open(out, "wb") as f:
+        f.write(struct.pack("<4sIII", b"GEHD", 2, len(keys), 0) + head); f.write(bytes(first - f.tell())); [f.write(b) for b in body]
+    n = {}
+    for m in made: n[m[0]] = n.get(m[0], 0) + 1
+    print("%d pictures, %.1f MB; ETC1 %d, 4444 %d, 5551 %d, grey %d, sprites %d" % (len(keys), at / 1e6, *(n.get(i, 0) for i in range(4)), n.get(5, 0) + n.get(6, 0)))
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("pack"); ap.add_argument("out"); ap.add_argument("--max", type=int, default=512)
     ap.add_argument("--not", dest="no", default="^$"); ap.add_argument("--any-palette", action="store_true"); ap.add_argument("--sprites", default="^$"); ap.add_argument("--also", default=""); o = ap.parse_args(); files = {}
@@ -127,24 +157,6 @@ def main():
         made = dict(zip(rest, ex.map(make, [(files[k][0], o.max, files[k][1], size.get(k[:3])) for k in rest], chunksize=4)))
         for g, (plane, w, h, pals) in zip(list(group), ex.map(sprites, [[files[k][0] for k in g] for g in group.values()], chunksize=4)):
             for k, (kind, pal) in zip(group[g], pals): made[k] = (kind, 1, w, h, (pal, plane))
-    made = [made[k] for k in keys]
-    body, at, same = [], 16 + 24 * len(keys), {}; at = at + 15 & ~15; first = at
-    lines = {}
-    for i in sorted(range(len(keys)), key=lambda i: (os.path.dirname(files[keys[i]][1]), keys[i])):      # what is used together lies together
-        k, (kind, levels, w, h, data) = keys[i], made[i]
-        if kind > ROW8:
-            pal, plane = data
-            if plane not in same: same[plane] = at; body.append(plane + bytes(-len(plane) & 15)); at += len(body[-1])
-            data = pal + struct.pack("<I", same[plane])
-        new = data not in same
-        if new: same[data] = at
-        lines[i] = struct.pack("<IIBBBBHHII", k[0], k[3], k[1], k[2], kind, levels, w, h, same[data], len(data))
-        if new: data += bytes(-len(data) & 15); body.append(data); at += len(data)
-    head = b"".join(lines[i] for i in range(len(keys)))
-    with open(o.out, "wb") as f:
-        f.write(struct.pack("<4sIII", b"GEHD", 2, len(keys), 0) + head); f.write(bytes(first - f.tell())); [f.write(b) for b in body]
-    n = {}
-    for m in made: n[m[0]] = n.get(m[0], 0) + 1
-    print("%d pictures, %.1f MB; ETC1 %d, 4444 %d, 5551 %d, grey %d, sprites %d" % (len(keys), at / 1e6, *(n.get(i, 0) for i in range(4)), n.get(5, 0) + n.get(6, 0)))
+    write(o.out, {k: (made[k], os.path.dirname(files[k][1])) for k in keys})
 
 if __name__ == "__main__": main()

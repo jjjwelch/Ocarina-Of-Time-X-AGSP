@@ -10,8 +10,9 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-#include "arm.h"
 #include "tex_hd.h"
+
+void arm_log(const char *fmt, ...);
 
 /* The emulators keep the N64's memory as 32-bit words of their own byte order, and read the sum's words from there, aligned or not.
  * `turned`: the game's texture code would have changed the halves of every other row's 64 bits about (of 128 for 32-bit colours), which the N64's texture
@@ -69,6 +70,7 @@ typedef struct Entry { uint32_t crc, pal; uint8_t fmt, siz, kind, levels; uint16
 static const Entry *sE;
 static const uint8_t *sFile;
 static size_t sBytes;
+static int sBig;                        /* more than is read through at the start */
 static int sN;
 
 static void *read_through(void *none)
@@ -127,7 +129,7 @@ int hd_open(const char *file)
         }
     }
     sN = (int)head[2];
-    if (sBytes > 200u << 20) return sN;         /* more than there is room for: each from the card when it's first asked for (the file has what belongs together side by side) */
+    if (sBytes > 170u << 20) { sBig = 1; return sN; }         /* more than there is room for: each from the card when it's first asked for (the file has what belongs together side by side) */
     madvise(m, sBytes, MADV_SEQUENTIAL);
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, 64 * 1024);
@@ -165,6 +167,12 @@ int hd_find(uint32_t crc, uint32_t pal, int fmt, int siz, HdPic *p)
 
                 p->format = how[e->kind].format; p->type = how[e->kind].type;
                 p->w = e->w; p->h = e->h; p->kind = e->kind; p->levels = e->levels; p->bytes = e->bytes; p->data = sFile + e->at; p->plane = NULL;
+                if (sBig)               /* on its way from the card by the time the chip's side wants it */
+                {
+                    const size_t from = e->at & ~4095u;
+
+                    madvise((void *)(sFile + from), e->at + e->bytes - from, MADV_WILLNEED);
+                }
                 if (e->kind > HD_ROW8) { uint32_t at; memcpy(&at, sFile + e->at + 512, 4); p->plane = sFile + at; }
                 return 1;
             }
