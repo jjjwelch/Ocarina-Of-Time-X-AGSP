@@ -23,6 +23,7 @@ typedef struct snd_pcm snd_pcm_t;
 int (*p_open)(snd_pcm_t**, const char*, int, int);
 int (*p_set_params)(snd_pcm_t*, int fmt, int access, unsigned ch, unsigned rate, int resample, unsigned latency);
 long (*p_writei)(snd_pcm_t*, const void*, unsigned long);
+int (*p_close)(snd_pcm_t*);
 int (*p_recover)(snd_pcm_t*, int err, int silent);
 int (*p_get_params)(snd_pcm_t*, unsigned long*, unsigned long*);
 snd_pcm_t* sPcm;
@@ -32,6 +33,7 @@ constexpr int kIn = 256, kOut = kIn * 3 / 2, kTaps = 16;
 int16_t sRing[kRing * 2];
 std::atomic<unsigned> sPut, sGot;
 std::atomic<int> sEmpty; // times the ring ran out
+std::atomic<int> sLoudest; // of what the device was given, since it was last asked
 
 int Open() {
     static const char* const names[] = { "default", "plughw:0,0", "hw:0,0" };
@@ -45,6 +47,7 @@ int Open() {
         *(void**)&p_open = dlsym(lib, "snd_pcm_open");
         *(void**)&p_set_params = dlsym(lib, "snd_pcm_set_params");
         *(void**)&p_writei = dlsym(lib, "snd_pcm_writei");
+        *(void**)&p_close = dlsym(lib, "snd_pcm_close");
         *(void**)&p_recover = dlsym(lib, "snd_pcm_recover");
         *(void**)&p_get_params = dlsym(lib, "snd_pcm_get_params");
     }
@@ -111,13 +114,24 @@ void* Feed(void*) {
     const int boost = arm_cfg_int("audioprio", -12);
     if (boost) setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), boost);
     MakeFir();
+    // The television's side of the sound doesn't always come up with a device that was opened while the picture was only just there: all plays, and
+    // nothing is heard until the next start. So it is opened once more a little later, before the game has made a sound.
+    const int again = arm_cfg_int("audioagain", 1500);
+    uint64_t opened = 0;
+    bool heard = false;
     for (;;) {
         if (!sPcm) {
             const uint64_t now = arm_now_ms();
             if (now >= next) {
                 next = now + 1000;
-                Open();
+                if (Open() == 0 && !opened) opened = now;
             }
+        } else if (opened && again > 0 && !heard && p_close && arm_now_ms() - opened >= (uint64_t)again) {
+            opened = 0;
+            heard = true;
+            p_close(sPcm);
+            sPcm = nullptr;
+            if (Open() != 0) next = arm_now_ms() + 1000;
         }
         const unsigned got = sGot.load(std::memory_order_relaxed), have = sPut.load(std::memory_order_acquire) - got;
         const int n = have < (unsigned)kIn ? (int)have : kIn;
@@ -145,6 +159,15 @@ void* Feed(void*) {
         Resample(l, r, out);
         memmove(l, l + kIn, sizeof(float) * (kTaps - 1));
         memmove(r, r + kIn, sizeof(float) * (kTaps - 1));
+        {
+            int16x8_t top = vdupq_n_s16(0);
+            for (int i = 0; i < kOut * 2; i += 8) top = vmaxq_s16(top, vqabsq_s16(vld1q_s16(out + i)));
+            int16_t t[8];
+            vst1q_s16(t, top);
+            const int loud = *std::max_element(t, t + 8);
+            if (loud > 0) heard = true;
+            if (loud > sLoudest.load(std::memory_order_relaxed)) sLoudest.store(loud, std::memory_order_relaxed);
+        }
         long w = p_writei(sPcm, out, kOut);
         if (w < 0) {
             p_recover(sPcm, (int)w, 1);
@@ -182,3 +205,4 @@ void AlsaAudioPlayer::DoPlay(const uint8_t* buf, size_t len) {
 } // namespace Ship
 
 extern "C" int oot_audio_ran_out(void) { return Ship::sEmpty.exchange(0); }
+extern "C" int oot_audio_loudest(void) { return Ship::sLoudest.exchange(0); }
