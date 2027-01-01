@@ -22,3 +22,6 @@ __pycache__/
 
 /build-arm/
 /arm-test/
+
+# finer textures (hdpack.py)
+*hd.dat

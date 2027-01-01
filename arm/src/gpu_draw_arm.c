@@ -137,13 +137,32 @@ static void uploads(GpuFrame *f)
         if (sTex[u->tex] == 0) { glGenTextures(1, &sTex[u->tex]); sSampler[u->tex] = 0; }
         bind_tex(0, sTex[u->tex]);
         if (sUnit != 0) { glActiveTexture(GL_TEXTURE0); sUnit = 0; }
+        if (u->levels)                          /* a finer picture (tex_hd.h), with its smaller copies */
+        {
+            const uint8_t *p = u->data;
+            int k, w = u->w, h = u->h;
+
+            for (k = 0; k < u->levels; k++)
+            {
+                const int n = u->format == GPU_ETC1 ? (w + 3) / 4 * ((h + 3) / 4) * 8 : w * h * 2;
+
+                if (u->format == GPU_ETC1) glCompressedTexImage2D(GL_TEXTURE_2D, k, GPU_ETC1, w, h, 0, n, p);
+                else glTexImage2D(GL_TEXTURE_2D, k, u->format, w, h, 0, u->format, u->type, p);
+                p += n;
+                w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+            }
+            if (sMips[u->tex] != (u->levels > 1 ? 1 : 2)) { sMips[u->tex] = u->levels > 1 ? 1 : 2; sSampler[u->tex] = 0; }
+        }
+        else
+        {
         glTexImage2D(GL_TEXTURE_2D, 0, u->format, u->w, u->h, 0, u->format, u->type, u->data);
         {
             const uint8_t m = (uint8_t)smaller(u->data, u->w, u->h, u->format, u->type);
 
             if (m != sMips[u->tex]) { sMips[u->tex] = m; sSampler[u->tex] = 0; }
         }
-        free(u->data);
+        }
+        if (!u->keep) free(u->data);
         u->data = NULL;
     }
     f->nup = 0;
@@ -620,7 +639,7 @@ static void other(const GpuFrame *f, const GpuMat *m)
         into(f, 0);
         bind_tex(0, sTex[n]);
         if (sUnit != 0) { glActiveTexture(GL_TEXTURE0); sUnit = 0; }
-        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, sFbs[n].w, sFbs[n].h);
+        glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, sFbs[n].w, sFbs[n].h, 0);      /* (the screen may have no alpha, and then none can be asked of it) */
     }
     else if (m->op == GPU_OP_READ && sFbs[n].tex)
     {

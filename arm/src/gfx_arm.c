@@ -23,6 +23,7 @@
 #include <libultraship/libultra.h>
 #include "arm.h"
 #include "gpu_arm.h"
+#include "tex_hd.h"
 #include "oot_host.h"
 
 #define LIKELY(x) __builtin_expect(!!(x), 1)
@@ -163,6 +164,9 @@ typedef struct Tex {
     uint8_t fmt, siz, mir, opaque;      /* mir: that repeat turns round, 1 across, 2 down */
     uint8_t stale, repeat, raw, fixed;  /* the game wrote something there; the chip repeats it; 32-bit texels as they are; an archive's: it stays as it is */
     uint8_t masked;                     /* sMasked's number + 1 */
+    uint8_t over;                       /* a finer picture: past its edge the chip repeats it after all, 1 across, 2 down */
+    uint32_t size;                      /* a finer picture's bytes */
+    uint8_t lead;                       /* (tex_crc) */
     uint32_t sum, palSum, checked;      /* what the texels and the palette added up to; the picture that was last looked at */
     int32_t gpu;                        /* its number for the graphics chip */
     uint32_t used;                      /* the last picture that drew with it */
@@ -179,6 +183,7 @@ static struct { int32_t tex; uint32_t pic; } sGone[GPU_MAX_TEX];
 static uint32_t sGoneAt, sGoneN;
 #define KEEP 4
 
+static GpuUpload *sUpLast;             /* the last one that was asked for */
 static void upload(int32_t tex, int w, int h, uint32_t format, uint32_t type, void *data)
 {
     static GpuUpload *q;                /* (textures can be let go of between two pictures) */
@@ -195,8 +200,8 @@ static void upload(int32_t tex, int w, int h, uint32_t format, uint32_t type, vo
             q = n;
             qm = qm ? qm * 2 : 256;
         }
-        q[qn].tex = tex; q[qn].w = (uint16_t)w; q[qn].h = (uint16_t)h; q[qn].format = format; q[qn].type = type; q[qn].data = data;
-        qn++;
+        q[qn].tex = tex; q[qn].w = (uint16_t)w; q[qn].h = (uint16_t)h; q[qn].format = format; q[qn].type = type; q[qn].data = data; q[qn].levels = q[qn].keep = 0;
+        sUpLast = &q[qn++];
         return;
     }
     /* tex 0: the picture is done, all of them go with it */
@@ -544,6 +549,70 @@ static void *raw_part(Tex *x, int *w, int *h)
     return d;
 }
 
+/* The finer pictures are many times as large: once they come to a lot, those that nothing has used for a while go. (Between two pictures.) */
+#define FINE_MOST (40u << 20)
+static uint32_t sFineMost;              /* (for the log) */
+
+static void tex_trim(void)
+{
+    uint32_t all = 0, age;
+    int i;
+
+    for (i = 0; i < sTexN; i++) all += sTex[i].size;
+    if (all > sFineMost + (4u << 20)) arm_log("hd: %u MB of finer pictures at once\n", (sFineMost = all) >> 20);
+    for (age = 900; all > FINE_MOST && age >= 30; age /= 3)
+        for (i = sTexN - 1; i >= 0; i--)
+            if (sTex[i].size && sPic - sTex[i].used > age)
+            {
+                all -= sTex[i].size;
+                tex_let_go(sTex[i].gpu);
+                sTex[i] = sTex[--sTexN];
+                sTexGen++;
+            }
+    tex_rehash();
+}
+
+static int sHd, sTexLog;                /* how many finer pictures there are (tex_hd.h); the ini's texlog */
+
+/* a finer picture for it, if there is one; then that goes to the chip */
+static int finer(Tex *x)
+{
+    const uint8_t *s = (const uint8_t *)x->addr;
+    const int over = (x->w != x->mw) | (x->h != x->mh) << 1;
+    uint32_t crc, pal;
+    int there;
+    HdPic p, q;
+
+    if (x->raw || x->masked || ((over & 1) && !is_pot(x->mw)) || ((over & 2) && !is_pot(x->mh))) return 0;
+    crc = tex_crc(s, x->lead, x->siz, x->mw, x->mh, (int)x->stride, 0);
+    pal = x->fmt == G_IM_FMT_CI ? tex_crc_palette(s, x->siz, x->mw, x->mh, (int)x->stride, (const uint8_t *)x->tlut) : 0;
+    there = hd_find(crc, pal, x->fmt, x->siz, &p);
+    if (sTexLog) arm_log("tex: %08X %d %d %dx%d %08X stride %d%s%s\n", crc, x->fmt, x->siz, x->mw, x->mh, pal, (int)x->stride, over ? " over" : "", there ? " there" : "");
+    if (sTexLog >= 2 && !there && (sTexLog == 2 || x->mw == 320)) { int i; char b[80]; for (i = 0; i < (int)x->stride * x->mh && i < (sTexLog == 3 ? 160000 : 8192); i++) { sprintf(b + i % 32 * 2, "%02x", s[i]); if (i % 32 == 31) arm_log("raw %s\n", b); } }
+    if (!there || p.kind == HD_ROW8) return 0;
+    if (p.kind > HD_ROW8)
+    {
+        if (!hd_join(&p, 1, 0, &q)) return 0;
+        upload(x->gpu, q.w, q.h, q.format, q.type, (void *)q.data);
+        if (sUpLast) sUpLast->levels = q.levels;
+        x->size = q.bytes;
+    }
+    else
+    {
+        upload(x->gpu, p.w, p.h, p.format, p.type, (void *)p.data);
+        if (sUpLast) { sUpLast->levels = p.levels; sUpLast->keep = 1; }
+        x->size = p.bytes;
+    }
+    x->over = (uint8_t)over;
+    return 1;
+}
+
+static void tex_scale(Tex *x)
+{
+    x->iu = 1.0f / (float)(x->over & 1 ? x->mw : x->w);
+    x->iv = 1.0f / (float)(x->over & 2 ? x->mh : x->h);
+}
+
 static int tex_make(Tex *x)
 {
     uint32_t format = GL_RGBA, type = GL_UNSIGNED_BYTE;
@@ -574,6 +643,10 @@ static int tex_make(Tex *x)
     }
     x->gpu = d ? tex_number() : 0;
     if (x->gpu == 0) { free(d); return 0; }
+    x->over = 0;
+    x->size = 0;
+    if ((sHd || sTexLog) && finer(x)) { free(d); tex_scale(x); gGfxMade++; return 1; }
+    tex_scale(x);
     if (!x->raw && (x->w != x->mw || x->h != x->mh)) { d = repeated(d, w, h, x->w, x->h, x->mir, bytes); w = x->w; h = x->h; }
     if (x->repeat && (!is_pot(w) || !is_pot(h))) d = to_pot(d, &w, &h, bytes);
     upload(x->gpu, w, h, format, type, d);
@@ -640,6 +713,7 @@ static int tile_look(int number, Look *l)
             k.stride = o->stride ? o->stride : t->line * (t->siz == G_IM_SIZ_32b ? 16u : 8u);
             k.raw = o->img.raw;
             k.fixed = o->fixed;
+            k.lead = (k.addr - o->img.addr) & 3;
             from = o;
             break;
         }
@@ -728,13 +802,13 @@ static int tile_look(int number, Look *l)
     x->sum = added_up((const uint8_t *)x->addr, x->end - x->addr);
     sRaw = *from;
     if (!tex_make(x)) return 0;
-    x->iu = 1.0f / (float)w;
-    x->iv = 1.0f / (float)hh;
     sTexN++;
     sTexAt[h] = (uint16_t)sTexN;
 have:
     x->used = sPic;
     l->t = x;
+    if (x->over & 1) l->wu = (t->cs & G_TX_MIRROR) != 0;
+    if (x->over & 2) l->wv = (t->ct & G_TX_MIRROR) != 0;
     l->u0 = -t->uls * 0.25f * x->iu;
     l->v0 = -t->ult * 0.25f * x->iv;
     return 1;
@@ -2411,6 +2485,7 @@ void gfx_picture(const void *list, float between)
     gGfxWaited += t1 - t0;
     sPic++;
     tex_gone();
+    if (sHd && (sPic & 15) == 0) tex_trim();
     sF->bg[0] = sF->bg[1] = sF->bg[2] = 0.0f;
     memset(&sPh, 0, sizeof(sPh));
     sAreas = 0;
@@ -2513,4 +2588,7 @@ void gfx_pick(float x, float y, const char *(*named)(const void *))
 }
 void gfx_depth_ask(float x, float y) { (void)x; (void)y; }
 
-void gfx_init(void) { gpu_screen(&sW, &sH); sWideOn = arm_cfg_int("widescreen", 1); }
+void gfx_init(void) { gpu_screen(&sW, &sH); sWideOn = arm_cfg_int("widescreen", 1);
+    sTexLog = arm_cfg_int("texlog", 0);
+    if (arm_cfg_int("hdtextures", 1) && (sHd = hd_open("oothd.dat")) != 0) arm_log("hd: %d finer pictures\n", sHd);
+}
